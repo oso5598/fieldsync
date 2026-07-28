@@ -2,6 +2,15 @@
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
+export const generateTempPassword = () => {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz'; // no confusing I/l/O/0
+  const numbers = '23456789';
+  let password = '';
+  for (let i = 0; i < 4; i++) password += letters[Math.floor(Math.random() * letters.length)];
+  for (let i = 0; i < 4; i++) password += numbers[Math.floor(Math.random() * numbers.length)];
+  return password.split('').sort(() => Math.random() - 0.5).join(''); // shuffle
+};
+
 export const getToday = () => new Date().toISOString().slice(0, 10);
 
 export const getCurrentTime = () => new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });

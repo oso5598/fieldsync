@@ -49,7 +49,7 @@ import AllReports from './components/reports/AllReports';
 import AlertManagement from './components/alerts/AlertManagement';
 import TeamManagement from './components/team/TeamManagement';
 import NetworkStatus from './components/common/NetworkStatus';
-
+import ForceChangePassword from './components/auth/ForceChangePassword';
 // ===== LANGUAGE IMPORTS =====
 import { UserLanguageProvider } from './components/context/UserLanguageContext';
 
@@ -130,6 +130,7 @@ const processOfflineQueue = async (queueItems) => {
 function AppContent() {
   // ===== STATE =====
   const [user, setUser] = useState(null);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [reports, setReports] = useState([]);
   const [users, setUsers] = useState([]);
@@ -1024,9 +1025,10 @@ function AppContent() {
   const handleLogin = async (email, password) => {
     const foundUser = users.find(u => u.email === email && u.password === password && u.status === 'active');
     if (foundUser) {
-      setUser(foundUser);
-      await db.auth.put({ id: 'session', userId: foundUser.id });
-      setLoginError('');
+  setUser(foundUser);
+  setMustChangePassword(!!foundUser.mustChangePassword);
+  await db.auth.put({ id: 'session', userId: foundUser.id });
+  setLoginError('');
       addNotification(foundUser.id, '👋 Welcome Back!', `Welcome back ${foundUser.name}!`, 'success');
       addAuditLog('LOGIN', { email: foundUser.email, name: foundUser.name });
       return true;
@@ -1048,6 +1050,29 @@ function AppContent() {
     // Removed: window.location.reload();
   };
 
+
+  const handleSetNewPassword = async (newPassword) => {
+  const updatedUser = { ...user, password: newPassword, mustChangePassword: false };
+  await db.users.update(user.id, { password: newPassword, mustChangePassword: false });
+  setUser(updatedUser);
+  setUsers(prev => prev.map(u => u.id === user.id ? updatedUser : u));
+  setMustChangePassword(false);
+
+  const online = await checkRealInternet();
+  if (online) {
+    try {
+      await fetch('http://localhost:5000/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedUser)
+      });
+    } catch (err) {
+      syncQueue.add({ type: 'user', id: updatedUser.id, data: updatedUser });
+    }
+  } else {
+    syncQueue.add({ type: 'user', id: updatedUser.id, data: updatedUser });
+  }
+};
   // ============================================================
   // USER MANAGEMENT
   // ============================================================
@@ -1912,11 +1937,15 @@ function AppContent() {
   // ============================================================
   // Show loading only if no user and still loading
   if (!user) {
-    if (isLoading) {
-      return <LoadingScreen />;
-    }
-    return <Login onLogin={handleLogin} loginError={loginError} isOnline={isOnline} />;
+  if (isLoading) {
+    return <LoadingScreen />;
   }
+  return <Login onLogin={handleLogin} loginError={loginError} isOnline={isOnline} />;
+}
+
+if (mustChangePassword) {
+  return <ForceChangePassword onSetPassword={handleSetNewPassword} userName={user.name} />;
+}
 
   // If user exists, show app immediately – no loading screen
   // (isLoading may still be true but we ignore it)

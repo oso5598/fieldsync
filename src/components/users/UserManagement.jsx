@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react';
 import { db, syncQueue, checkRealInternet } from '../../services/database';
-import { uid } from '../../utils/helpers';
+import { uid, generateTempPassword } from '../../utils/helpers';
+import TempPasswordModal from './TempPasswordModal';
 import { useUserLanguage } from '../context/UserLanguageContext';
 import UserLanguageSelector from './UserLanguageSelector';
 
@@ -13,7 +14,7 @@ function UserManagement({
 }) {
   const { userT } = useUserLanguage();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  
+  const [tempPasswordInfo, setTempPasswordInfo] = useState(null);
   // Form state
   const [localNewUser, setLocalNewUser] = useState({
     name: '',
@@ -43,13 +44,7 @@ function UserManagement({
     return '';
   };
 
-  const validatePassword = (password) => {
-    if (!password || password.length < 6) return 'Password must be at least 6 characters';
-    if (!/[a-zA-Z]/.test(password)) return 'Password must contain at least one letter';
-    if (!/[0-9]/.test(password)) return 'Password must contain at least one number';
-    return '';
-  };
-
+  
   const validatePhone = (phone) => {
     // Must start with +2519 and exactly 8 digits after (total 13 chars)
     const fullPhone = phone.trim();
@@ -68,9 +63,7 @@ function UserManagement({
     // Validate on change
     if (name === 'name') {
       setErrors(prev => ({ ...prev, name: validateName(value) }));
-    } else if (name === 'password') {
-      setErrors(prev => ({ ...prev, password: validatePassword(value) }));
-    } else if (name === 'phone') {
+    }  else if (name === 'phone') {
       // Auto-prefix +2519 if not present
       let phoneVal = value;
       if (phoneVal && !phoneVal.startsWith('+2519')) {
@@ -87,11 +80,10 @@ function UserManagement({
 
     // Final validation
     const nameError = validateName(localNewUser.name);
-    const passwordError = validatePassword(localNewUser.password);
-    const phoneError = validatePhone(localNewUser.phone);
-    setErrors({ name: nameError, password: passwordError, phone: phoneError });
+const phoneError = validatePhone(localNewUser.phone);
+setErrors({ name: nameError, phone: phoneError });
 
-    if (nameError || passwordError || phoneError) {
+if (nameError || phoneError) {
       alert('Please fix the validation errors before submitting.');
       return;
     }
@@ -106,7 +98,7 @@ function UserManagement({
         return;
       }
 
-      if (!localNewUser.name || !localNewUser.email || !localNewUser.password || !localNewUser.role || !localNewUser.region) {
+      if (!localNewUser.name || !localNewUser.email  || !localNewUser.role || !localNewUser.region) {
         alert(userT('userManagement.fillRequired'));
         setIsSubmitting(false);
         return;
@@ -114,14 +106,17 @@ function UserManagement({
 
       const online = await checkRealInternet();
 
-      const newUserObj = {
-        id: uid(),
-        employeeId: localNewUser.role === 'supervisor'
-          ? `SUP${String(users.filter(u => u.role === 'supervisor').length + 1).padStart(3, '0')}`
-          : `FO${String(users.filter(u => u.role === 'field_officer').length + 1).padStart(3, '0')}`,
-        name: localNewUser.name,
-        email: localNewUser.email,
-        password: localNewUser.password,
+      const tempPassword = generateTempPassword();
+
+const newUserObj = {
+  id: uid(),
+  employeeId: localNewUser.role === 'supervisor'
+    ? `SUP${String(users.filter(u => u.role === 'supervisor').length + 1).padStart(3, '0')}`
+    : `FO${String(users.filter(u => u.role === 'field_officer').length + 1).padStart(3, '0')}`,
+  name: localNewUser.name,
+  email: localNewUser.email,
+  password: tempPassword,
+  mustChangePassword: true,
         phone: localNewUser.phone || '',
         role: localNewUser.role,
         region: localNewUser.region,
@@ -170,7 +165,7 @@ function UserManagement({
         );
       }
       
-      alert(userT('userManagement.createSuccess', { name: newUserObj.name }));
+setTempPasswordInfo({ userName: newUserObj.name, tempPassword });
 
       // Reset form
       setLocalNewUser({
@@ -238,7 +233,30 @@ function UserManagement({
       alert('❌ Error updating user status: ' + error.message);
     }
   };
+const handleResetPassword = async (targetUser) => {
+  const newTempPassword = generateTempPassword();
+  const updatedUser = { ...targetUser, password: newTempPassword, mustChangePassword: true };
 
+  await db.users.update(targetUser.id, { password: newTempPassword, mustChangePassword: true });
+  setUsers(prev => prev.map(u => u.id === targetUser.id ? updatedUser : u));
+
+  const online = await checkRealInternet();
+  if (online) {
+    try {
+      await fetch('http://localhost:5000/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedUser)
+      });
+    } catch (err) {
+      syncQueue.add({ type: 'user', id: updatedUser.id, data: updatedUser });
+    }
+  } else {
+    syncQueue.add({ type: 'user', id: updatedUser.id, data: updatedUser });
+  }
+
+  setTempPasswordInfo({ userName: targetUser.name, tempPassword: newTempPassword });
+};
   // ===== DELETE USER (unchanged) =====
   const handleDeleteUser = async (userId) => {
     if (!window.confirm(userT('userManagement.deleteConfirm'))) return;
@@ -364,29 +382,7 @@ function UserManagement({
             gap: '16px',
             marginTop: '16px'
           }}>
-            <div style={{display: 'flex', flexDirection: 'column', gap: '4px'}}>
-              <label style={{fontSize: '13px', fontWeight: '500', color: '#374151'}}>
-                {userT('userManagement.password')} *
-              </label>
-              <input 
-                type="password" 
-                name="password"
-                value={localNewUser.password} 
-                onChange={handleChange}
-                placeholder={userT('userManagement.enterPassword')} 
-                required
-                style={{
-                  padding: '8px 12px',
-                  border: `1px solid ${errors.password ? '#dc2626' : '#d1d5db'}`,
-                  borderRadius: '6px',
-                  fontSize: '14px'
-                }}
-              />
-              {errors.password && (
-                <span style={{color: '#dc2626', fontSize: '12px', marginTop: '2px'}}>{errors.password}</span>
-              )}
-              <small style={{color: '#64748b', fontSize: '11px'}}>Must contain at least one letter and one number</small>
-            </div>
+            
             <div style={{display: 'flex', flexDirection: 'column', gap: '4px'}}>
               <label style={{fontSize: '13px', fontWeight: '500', color: '#374151'}}>{userT('userManagement.phone')}</label>
               <input 
@@ -641,6 +637,21 @@ function UserManagement({
                       {u.status === 'active' ? userT('userManagement.deactivate') : userT('userManagement.activate')}
                     </button>
                     <button 
+  onClick={() => handleResetPassword(u)}
+  style={{
+    background: '#f59e0b',
+    color: 'white',
+    border: 'none',
+    padding: '4px 10px',
+    borderRadius: '4px',
+    cursor: 'pointer',
+    fontSize: '12px',
+    marginRight: '4px'
+  }}
+>
+  Reset Password
+</button>
+                    <button 
                       onClick={() => handleDeleteUser(u.id)}
                       style={{
                         background: '#dc2626',
@@ -664,6 +675,13 @@ function UserManagement({
           </table>
         </div>
       </div>
+       {tempPasswordInfo && (
+        <TempPasswordModal
+          userName={tempPasswordInfo.userName}
+          tempPassword={tempPasswordInfo.tempPassword}
+          onClose={() => setTempPasswordInfo(null)}
+        />
+      )}
     </div>
   );
 }
